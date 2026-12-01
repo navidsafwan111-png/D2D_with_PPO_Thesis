@@ -291,6 +291,8 @@ def main():
                          "(default 10 x lam, the reward's own price)")
     ap.add_argument("--bc-decisions", type=int, default=150_000, dest="bc_decisions")
     ap.add_argument("--bc-epochs", type=int, default=8, dest="bc_epochs")
+    ap.add_argument("--bc-lr", type=float, default=3e-4, dest="bc_lr",
+                    help="learning rate of the imitation stage only")
     ap.add_argument("--init", default=None, help="start from this saved model; skips imitation")
     ap.add_argument("--critic-warmup", type=int, default=200_000, dest="critic_warmup")
     # shared mode
@@ -313,7 +315,7 @@ def main():
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args()
     if args.smoke:
-        args.timesteps, args.bc_decisions, args.bc_epochs = 2048, 1500, 2
+        args.timesteps, args.bc_decisions, args.bc_epochs = 2048, 4000, 4
         args.n_steps, args.batch, args.val_every = 256, 256, 1024
         args.val_seeds, args.val_epochs, args.episode_epochs = 1, 1, 1
         args.grid, args.n_envs, args.critic_warmup = "small", min(args.n_envs, 2), 512
@@ -344,7 +346,15 @@ def main():
         data = collect_demos(args)
         print("\n[2/4] behaviour cloning", flush=True)
         from train_v2 import behaviour_clone
+        # Imitation needs a much larger step than the careful PPO updates:
+        # with the PPO rate (3e-5) the actor barely moves and ends up always
+        # choosing DEFER, the most common teacher action. PPO resets the rate
+        # to --lr itself at its first update.
+        for g in model.policy.optimizer.param_groups:
+            g["lr"] = args.bc_lr
         behaviour_clone(model, data, args.bc_epochs)
+        for g in model.policy.optimizer.param_groups:
+            g["lr"] = args.lr
         model.save(f"{out}_bc")
 
     print("\n[3/4] validation reference (teacher on validation networks)", flush=True)
