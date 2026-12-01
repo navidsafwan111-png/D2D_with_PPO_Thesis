@@ -124,7 +124,7 @@ class D2DMultiCellEnv(_Base):
     metadata = {}
 
     def __init__(self, cfg=None, grid=None, learner_cells=None, background="coord",
-                 lam=0.5, beta=0.05, cand_qos="local", episode_epochs=3,
+                 lam=3.0, beta=0.05, cand_qos="local", episode_epochs=3,
                  compute_reward=True, seed=0):
         self.fixed_cfg = cfg
         self.grid = grid or TRAIN_GRID
