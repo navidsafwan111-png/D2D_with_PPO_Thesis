@@ -93,6 +93,40 @@ for s in range(2):
 print(f"         (info) JMSRA {np.mean(j) / 1e6:.1f}  engine rule {np.mean(l) / 1e6:.1f} Mbps")
 check("engine rule beats JMSRA in a single cell, as the v2 rule does", np.mean(l) > np.mean(j))
 
+print("\n5. M1 agent environment (joint_env_mc)")
+from joint_env_mc import (D2DMultiCellEnv, OBS_DIM, N_SLOT, coord_teacher, mc_cfg,
+                          run_mc_episode, teacher_policy)
+from multicell import DEFER
+from runner import run_baseline_episode
+cfg = mc_cfg(70, 5.0, 1.0, seed=3, epochs=2)
+ref = run_baseline_episode(cfg, mc_scheme("coord_rule"))
+got = run_mc_episode(cfg, teacher_policy("coord"), cand_qos="global")
+check("coord_rule through the agent interface = coord_rule (same networks)",
+      all(abs(x["sum_rate_mbps"] - y["sum_rate_mbps"]) < 1e-6 for x, y in zip(ref, got)),
+      f"{[x['sum_rate_mbps'] for x in ref]} vs {[y['sum_rate_mbps'] for y in got]}")
+for learners in (None, {0}):
+    env = D2DMultiCellEnv(cfg=cfg, learner_cells=learners, lam=0.0, beta=0.0)
+    obs, _ = env.reset(seed=3)
+    tot, ok_obs, ok_mask, ok_cell = 0.0, True, True, True
+    done = env._point is None
+    while not done:
+        mask = env.action_masks()
+        ok_obs &= obs.shape == (OBS_DIM,) and bool(np.all(np.abs(obs) <= 3.0))
+        ok_mask &= bool(mask[N_SLOT]) and int(mask.sum()) == len(env._point[2]) + 1
+        ok_cell &= learners is None or env._point[0] in learners
+        a = coord_teacher(env._point[2])
+        obs, r, done, _, _ = env.step(N_SLOT if a == DEFER else a)
+        tot += r
+    tag = "shared" if learners is None else "client cell 0"
+    check(f"{tag}: observation is {OBS_DIM}-dim and bounded; mask = candidates + DEFER",
+          ok_obs and ok_mask)
+    if learners is None:
+        total = sum(e["sum_rate"] for e in env.epoch_log) / 10e6
+        check("shared: rewards add up to the episode's sum rate (lam = 0)",
+              abs(tot - total) < 1e-6 * max(1.0, total), f"{tot:.4f} vs {total:.4f}")
+    else:
+        check("client: only the client cell's decisions are agent steps", ok_cell)
+
 print()
 if FAILS:
     print(f"{len(FAILS)} CHECK(S) FAILED: " + ", ".join(FAILS))

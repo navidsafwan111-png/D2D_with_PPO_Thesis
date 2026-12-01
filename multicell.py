@@ -61,7 +61,8 @@ DEFER = -1
 class MultiCellEngine:
 
     def __init__(self, net, mode="sync", objective="local", qos="local",
-                 n_candidates=8, gain_pool=16, max_rounds=20, order=True):
+                 n_candidates=8, gain_pool=16, max_rounds=20, order=True,
+                 safe_pool=False):
         if mode not in ("sync", "central"):
             raise ValueError("mode must be 'sync' or 'central'")
         if objective not in ("local", "global") or qos not in ("local", "global"):
@@ -73,6 +74,10 @@ class MultiCellEngine:
         self.gain_pool = int(gain_pool)
         self.max_rounds = int(max_rounds)
         self.order = bool(order)
+        # safe_pool (agent environment only): keep neighbour-breaking options
+        # from crowding safe ones out of the candidate list. The rules leave
+        # it off, so local_rule ranks purely by its own objective.
+        self.safe_pool = bool(safe_pool)
         self.rmin_eff = effective_rmin(self.cfg.rmin_cue_bps, self.cfg.qos_margin)
         self.split = bool(getattr(self.cfg, "relay_power_split", False))
 
@@ -257,6 +262,8 @@ class MultiCellEngine:
                     continue
                 raw.append(dict(mode=int(mode), relay=int(relay), cue=k, rate=rate))
         if not raw:
+            self.last_best = {cfg.MODE_DM: 0.0, cfg.MODE_RM: 0.0, cfg.MODE_CM: 0.0}
+            self.last_relay_free = bool(relay_ok.any())
             return []
 
         # own-CUE QoS, batched per CUE
@@ -291,15 +298,35 @@ class MultiCellEngine:
                          z_other=z_other.get(z, 0))
                 cands.append(c)
         cands.sort(key=lambda c: -c["rate"])
+        # for observation features: best feasible rate per mode, free relay
+        self.last_best = {mo: max([c["rate"] for c in cands if c["mode"] == mo], default=0.0)
+                          for mo in (cfg.MODE_DM, cfg.MODE_RM, cfg.MODE_CM)}
+        self.last_relay_free = bool(relay_ok.any())
         if not with_gain:
             return cands[:self.n_candidates]
-        pool = cands[:max(self.n_candidates, self.gain_pool)]
+        size = max(self.n_candidates, self.gain_pool)
+        ok = []
+        if self.qos == "global" or not self.safe_pool:
+            pool = cands[:size]
+        else:
+            # Neighbour-breaking options stay available (the agent sees the
+            # risk), but they may not crowd the safe ones out of the pool:
+            # the safe ones get the full pool, the risky ones half of the
+            # final list on top.
+            ok = [c for c in cands if c["nbr_ok"]]
+            risky = [c for c in cands if not c["nbr_ok"]]
+            pool = ok[:size] + risky[:self.n_candidates // 2]
         before = {}
         for c in pool:
             c["gain_local"], c["gain_global"] = self.gain(V, m, c, b, before=before)
             c["gain"] = c["gain_local"] if self.objective == "local" else c["gain_global"]
         pool.sort(key=lambda c: -c["gain"])
-        return pool[:self.n_candidates]
+        out = pool[:self.n_candidates]
+        if self.safe_pool and self.qos != "global" and ok \
+                and not any(c["nbr_ok"] for c in out):
+            best_ok = max((c for c in pool if c["nbr_ok"]), key=lambda c: c["gain"])
+            out[-1] = best_ok                  # always offer the best safe option
+        return out
 
     def _best_rate(self, m, b, V):
         """Ordering score: the pair's best estimated own rate over its

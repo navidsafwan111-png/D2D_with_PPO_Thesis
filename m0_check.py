@@ -26,6 +26,11 @@ relay power split). See multicell.py for the information model.
                  per violation avoided. A learning agent is only worth it if it
                  beats this trade-off curve.
 
+  coord_teacher  coord_rule acting through the AGENT's interface (joint_env_mc):
+                 checks that the agent's candidate list loses nothing
+  --models NAME=PATH   a trained 7-cell agent (train_mc.py) at every gNB,
+                 e.g. --models ppo_mc=results/mc_s0_best
+
 Output: results/m0_<tag>.csv (one row per network x epoch x scheme) and a
 table of means per operating point, as % of greedy JMSRA.
 """
@@ -54,15 +59,33 @@ def cues_for(m):
     return max(14, int(round(m / 3)))
 
 
+_MODELS = {}
+
+
+def _model(path):
+    if path not in _MODELS:                       # load once per worker process
+        from sb3_contrib import MaskablePPO
+        _MODELS[path] = MaskablePPO.load(path, device="cpu")
+    return _MODELS[path]
+
+
 def job(args):
-    m, rmin, speed, seed, epochs, scheme = args
+    m, rmin, speed, seed, epochs, scheme = args[:6]
+    models = args[6] if len(args) > 6 else {}
     base, _, eta = scheme.partition("@")          # e.g. coord_rule@2.0 = margin 2.0
     extra = dict(qos_margin=float(eta)) if eta else {}
     cfg = SimConfig(n_cells=7, n_steps=epochs, seed=seed, n_pairs=m, n_cues=cues_for(m),
                     rmin_cue_mbps=rmin, ue_speed=speed, **extra)
-    fn = BASELINES[base] if base in BASELINES else mc_scheme(base)
     t = time.time()
-    recs = run_baseline_episode(cfg, fn)
+    if base in models:                            # a trained agent at every gNB
+        from joint_env_mc import model_policy, run_mc_episode
+        recs = run_mc_episode(cfg, model_policy(_model(models[base])))
+    elif base in ("coord_teacher", "local_teacher"):
+        from joint_env_mc import run_mc_episode, teacher_policy
+        recs = run_mc_episode(cfg, teacher_policy(base.split("_")[0]))
+    else:
+        fn = BASELINES[base] if base in BASELINES else mc_scheme(base)
+        recs = run_baseline_episode(cfg, fn)
     dt = (time.time() - t) / epochs
     for r in recs:
         r.update(n_pairs=m, n_cues=cfg.n_cues, rmin=rmin, speed=speed, seed=seed,
@@ -78,6 +101,9 @@ def main():
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--tag", default=None)
     ap.add_argument("--schemes", nargs="*", default=SCHEMES)
+    ap.add_argument("--models", nargs="*", default=[],
+                    help="trained agents as name=path, e.g. ppo_mc=results/mc_s0_best "
+                         "(evaluated at every gNB on the same networks)")
     ap.add_argument("--margins", nargs="*", type=float, default=[1.5, 1.7, 2.0],
                     help="extra coord_rule runs with these QoS margins eta, at v > 1 "
                          "only: the price of buying fewer violations with a uniform margin")
@@ -86,7 +112,9 @@ def main():
     seeds = a.seeds or (2 if a.quick else 5)
     tag = a.tag or ("quick" if a.quick else "full")
     points = list(itertools.product(grid["n_pairs"], grid["rmin"], grid["speed"]))
-    jobs = [(m, r, v, s, a.epochs, sc) for (m, r, v) in points
+    models = dict(x.split("=", 1) for x in a.models)
+    a.schemes = list(a.schemes) + [n for n in models if n not in a.schemes]
+    jobs = [(m, r, v, s, a.epochs, sc, models) for (m, r, v) in points
             for s in range(seeds) for sc in a.schemes]
     jobs += [(m, r, v, s, a.epochs, f"coord_rule@{e:g}") for (m, r, v) in points if v > 1.0
              for s in range(seeds) for e in a.margins]
