@@ -6,7 +6,7 @@ All files are new or multi-cell only. No single-cell file changes, so the confer
 |---|---|---|
 | `multicell.py` | M0 | 7-cell decision engine: per-channel rates (they match `evaluate()` to about 1e-14), local and network gains, neighbour-cell QoS check, distributed and central procedures, the rules |
 | `m0_check.py` | M0/M2/M4 | 7-cell sweep: JMSRA, the rules, margin variants, and (from M3) trained agents via `--models` |
-| `joint_env_mc.py` | M1 | the 7-cell agent environment: one policy at every gNB, 120 inputs, 9 actions |
+| `joint_env_mc.py` | M1 | the 7-cell agent environment: one policy at every gNB, 136 inputs, 9 actions |
 | `train_mc.py` | M3 | imitation of a rule, then PPO: shared policy or federated averaging (FedAvg) |
 | `smoke_test_mc.py` | all | checks for the engine and the environment |
 
@@ -30,9 +30,9 @@ All files are new or multi-cell only. No single-cell file changes, so the confer
   - The reused CUE's QoS (eta × R_min) is always enforced.
   - An option that would push a neighbouring cell's CUE below eta × R_min is NOT removed. The agent sees that risk as an input and the reward charges for it, so the agent learns how much neighbour risk is worth taking.
   - The best safe option is always on the list.
-- **Inputs (120):**
+- **Inputs (136):**
   - 16 for the pair and cell: best rate per mode, free relay, distances, a cell-edge indicator, CSI reliability ρ, speed, previous mode, progress, load.
-  - 13 per candidate: rate, mode, own-CUE headroom, worst neighbour-CUE headroom, own-cell gain, damage to other cells, damage to own-cell pairs, load, the pair's held CUEs, other cells' use of the channel.
+  - 15 per candidate: rate, mode, own-CUE headroom, worst neighbour-CUE headroom, network gain, two flags ("network gain > 0", "keeps every neighbour CUE safe"), damage to other cells, damage to own-cell pairs, load, the pair's held CUEs, other cells' use of the channel.
 - **Reward:** realised network gain / 10 Mbps − `lam` (default 3) × QoS shortfall of every CUE the commit breaks on the realised channel − 0.05 × mode change.
   - At the end of each epoch a correction makes the paid gains add up to the delivered sum rate and charges violations no single step was charged for.
   - `lam` sets the rate/violation trade-off the agent is trained for.

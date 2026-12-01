@@ -315,7 +315,7 @@ def main():
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args()
     if args.smoke:
-        args.timesteps, args.bc_decisions, args.bc_epochs = 2048, 4000, 4
+        args.timesteps, args.bc_decisions, args.bc_epochs = 2048, 6000, 10
         args.n_steps, args.batch, args.val_every = 256, 256, 1024
         args.val_seeds, args.val_epochs, args.episode_epochs = 1, 1, 1
         args.grid, args.n_envs, args.critic_warmup = "small", min(args.n_envs, 2), 512
@@ -355,6 +355,10 @@ def main():
         behaviour_clone(model, data, args.bc_epochs)
         for g in model.policy.optimizer.param_groups:
             g["lr"] = args.lr
+        defer_share = float(np.mean(data[2] == data[1].shape[1] - 1))
+        print(f"  (always choosing DEFER would agree {defer_share:.1%} of the time; "
+              f"imitation has worked only if the agreement above is clearly higher)",
+              flush=True)
         model.save(f"{out}_bc")
 
     print("\n[3/4] validation reference (teacher on validation networks)", flush=True)

@@ -27,18 +27,23 @@ INTERFACE (same idea as the single-cell v2 env)
   decides how much neighbour risk is worth taking. (cand_qos="global" removes
   them instead, which is what coord_rule does.)
 
-  Observation (16 + 8 x 13 = 120):
+  Observation (16 + 8 x 15 = 136):
     pair/cell (16): best est. rate DM / RM / CM; free relay in cell; pair
       separation; source-gNB distance; distance margin to the nearest other
       gNB (cell-edge indicator); CSI reliability rho; speed; previous mode
       one-hot (3); decision progress in the cell; unserved fraction of the
       cell; allocation round; log2 load of the cell.
-    per candidate (13): est. own rate; mode one-hot (3); own-CUE headroom
+    per candidate (15): est. own rate; mode one-hot (3); own-CUE headroom
       after commit; worst headroom of the co-channel CUEs of OTHER cells
-      after commit; valid; local gain (own cell); damage to other cells
-      (local - global gain); damage to own-cell pairs (rate - local gain);
+      after commit; valid; NETWORK gain; network gain > 0 (flag); keeps
+      every neighbour CUE above eta * R_min (flag); damage to other cells
+      (local - network gain); damage to own-cell pairs (rate - local gain);
       pairs on the CUE; CUEs the pair holds; allocations of other cells on
       the same channel.
+    The network gain and the two flags are what the rules decide on, given
+    directly: a small gain on a log scale sits so close to 0 that a network
+    has to learn a very sharp threshold to tell "+" from "-" (imitation then
+    stalls at "always DEFER", the most common action).
 
   Reward of a decision (learner steps only; DEFER = 0):
       r = G_act / 10 Mbps - lam * sum_k' clip((R_min - R_k'^act) / R_min, 0, 1)
@@ -72,7 +77,7 @@ from network import D2DNetwork
 
 N_SLOT = 8
 F_BASE = 16
-F_SLOT = 13
+F_SLOT = 15
 OBS_DIM = F_BASE + N_SLOT * F_SLOT
 R0 = 10e6                              # reward scale: 10 Mbps
 
@@ -93,7 +98,8 @@ def _lg(x):
 
 
 def _slg(x):
-    return float(np.sign(x) * np.log10(1.0 + abs(x) / 1e6) / 3.0)
+    """Signed log scale for gains: resolves gains from about 10 kbit/s up."""
+    return float(np.sign(x) * np.log10(1.0 + abs(x) / 1e5) / 3.0)
 
 
 # --------------------------------------------------------------------------- #
@@ -343,12 +349,14 @@ class D2DMultiCellEnv(_Base):
             o[s + 4] = float(np.clip((c["cue_after"] - rmin) / rmin, -2, 2))
             o[s + 5] = float(np.clip(c["nbr_head"], -2, 2))
             o[s + 6] = 1.0
-            o[s + 7] = _slg(c["gain_local"])
-            o[s + 8] = _slg(c["gain_local"] - c["gain_global"])
-            o[s + 9] = _slg(c["rate"] - c["gain_local"])
-            o[s + 10] = min(1.0, c["load"] / 10.0)
-            o[s + 11] = min(1.0, c["held"] / 10.0)
-            o[s + 12] = min(1.0, c["z_other"] / 10.0)
+            o[s + 7] = _slg(c["gain_global"])
+            o[s + 8] = 1.0 if c["gain_global"] > 0.0 else 0.0
+            o[s + 9] = 1.0 if c["nbr_ok"] else 0.0
+            o[s + 10] = _slg(c["gain_local"] - c["gain_global"])
+            o[s + 11] = _slg(c["rate"] - c["gain_local"])
+            o[s + 12] = min(1.0, c["load"] / 10.0)
+            o[s + 13] = min(1.0, c["held"] / 10.0)
+            o[s + 14] = min(1.0, c["z_other"] / 10.0)
         return o
 
 
