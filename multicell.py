@@ -399,6 +399,16 @@ def gain_rule(b, m, cands, V, rnd):
     return 0 if cands and cands[0]["gain"] > 0.0 else DEFER
 
 
+def threshold_rule(min_gain_bps):
+    """Serve the best candidate only if its estimated gain exceeds
+    min_gain_bps. Under stale CSI every commit carries a similar chance of
+    breaking a CUE, whatever its QoS headroom, so dropping the commits that
+    add little rate removes violations far more cheaply than a larger margin."""
+    def _rule(b, m, cands, V, rnd):
+        return 0 if cands and cands[0]["gain"] > min_gain_bps else DEFER
+    return _rule
+
+
 SCHEMES = {
     "local_rule":  dict(mode="sync", objective="local", qos="local"),
     "coord_rule":  dict(mode="sync", objective="global", qos="global"),

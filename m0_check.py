@@ -26,6 +26,8 @@ relay power split). See multicell.py for the information model.
                  per violation avoided. A learning agent is only worth it if it
                  beats this trade-off curve.
 
+  coord_rule#T   coord_rule that commits only if the estimated gain exceeds
+                 T Mbps (--thresholds): the cheap way to buy fewer violations
   coord_teacher  coord_rule acting through the AGENT's interface (joint_env_mc):
                  checks that the agent's candidate list loses nothing
   --models NAME=PATH   a trained 7-cell agent (train_mc.py) at every gNB,
@@ -73,6 +75,7 @@ def job(args):
     m, rmin, speed, seed, epochs, scheme = args[:6]
     models = args[6] if len(args) > 6 else {}
     base, _, eta = scheme.partition("@")          # e.g. coord_rule@2.0 = margin 2.0
+    base, _, tau = base.partition("#")            # e.g. coord_rule#2 = min. gain 2 Mbps
     extra = dict(qos_margin=float(eta)) if eta else {}
     cfg = SimConfig(n_cells=7, n_steps=epochs, seed=seed, n_pairs=m, n_cues=cues_for(m),
                     rmin_cue_mbps=rmin, ue_speed=speed, **extra)
@@ -84,7 +87,11 @@ def job(args):
         from joint_env_mc import run_mc_episode, teacher_policy
         recs = run_mc_episode(cfg, teacher_policy(base.split("_")[0]))
     else:
-        fn = BASELINES[base] if base in BASELINES else mc_scheme(base)
+        if tau:
+            from multicell import threshold_rule
+            fn = mc_scheme(base, policy=threshold_rule(float(tau) * 1e6))
+        else:
+            fn = BASELINES[base] if base in BASELINES else mc_scheme(base)
         recs = run_baseline_episode(cfg, fn)
     dt = (time.time() - t) / epochs
     for r in recs:
@@ -104,6 +111,9 @@ def main():
     ap.add_argument("--models", nargs="*", default=[],
                     help="trained agents as name=path, e.g. ppo_mc=results/mc_s0_best "
                          "(evaluated at every gNB on the same networks)")
+    ap.add_argument("--thresholds", nargs="*", type=float, default=[],
+                    help="extra coord_rule runs that commit only if the estimated gain "
+                         "exceeds this many Mbps (all points), e.g. --thresholds 1 2 4")
     ap.add_argument("--margins", nargs="*", type=float, default=[1.5, 1.7, 2.0],
                     help="extra coord_rule runs with these QoS margins eta, at v > 1 "
                          "only: the price of buying fewer violations with a uniform margin")
@@ -118,6 +128,8 @@ def main():
             for s in range(seeds) for sc in a.schemes]
     jobs += [(m, r, v, s, a.epochs, f"coord_rule@{e:g}") for (m, r, v) in points if v > 1.0
              for s in range(seeds) for e in a.margins]
+    jobs += [(m, r, v, s, a.epochs, f"coord_rule#{t:g}") for (m, r, v) in points
+             for s in range(seeds) for t in a.thresholds]
     # biggest jobs first so the pool does not end on one long straggler
     jobs.sort(key=lambda j: -j[0])
     print(f"M0: {len(points)} operating points x {seeds} networks x {a.epochs} epochs; "

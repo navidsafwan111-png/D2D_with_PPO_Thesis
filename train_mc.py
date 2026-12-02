@@ -294,6 +294,9 @@ def main():
     ap.add_argument("--bc-lr", type=float, default=3e-4, dest="bc_lr",
                     help="learning rate of the imitation stage only")
     ap.add_argument("--init", default=None, help="start from this saved model; skips imitation")
+    ap.add_argument("--soften", type=float, default=1.0,
+                    help="scale the actor's output layer by this factor before PPO "
+                         "(< 1 = less certain imitation start, more exploration; e.g. 0.3)")
     ap.add_argument("--critic-warmup", type=int, default=200_000, dest="critic_warmup")
     # shared mode
     ap.add_argument("--timesteps", type=int, default=2_000_000)
@@ -360,6 +363,17 @@ def main():
               f"imitation has worked only if the agreement above is clearly higher)",
               flush=True)
         model.save(f"{out}_bc")
+
+    if args.soften != 1.0:
+        # Imitation drives the actor to near-certainty (NLL ~0.002, i.e. the
+        # teacher's action has probability ~0.998), so PPO never tries
+        # anything else and cannot improve. Scaling the last actor layer
+        # keeps the teacher's ranking but makes the policy explore.
+        import torch as th
+        with th.no_grad():
+            model.policy.action_net.weight.mul_(args.soften)
+            model.policy.action_net.bias.mul_(args.soften)
+        print(f"  actor logits scaled by {args.soften} so that PPO explores", flush=True)
 
     print("\n[3/4] validation reference (teacher on validation networks)", flush=True)
     validator = Validator(args)
